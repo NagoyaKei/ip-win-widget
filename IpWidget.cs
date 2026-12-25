@@ -326,15 +326,25 @@ namespace IpWidget
         private readonly Action onChanged;
         private readonly StackPanel panel = new StackPanel { Margin = new Thickness(16) };
 
-        public OptionsWindow(Action onChanged)
+        public OptionsWindow(Rect menuArea, Action onChanged)
         {
             this.onChanged = onChanged;
-            Width = 300;
+            Width = 250;
             SizeToContent = SizeToContent.Height;
             ResizeMode = ResizeMode.NoResize;
-            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            WindowStyle = WindowStyle.SingleBorderWindow;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            // The height is known only after the content is measured.
+            Loaded += (sender, args) => MoveTo(menuArea);
             Content = panel;
             Fill();
+        }
+
+        private void MoveTo(Rect menuArea)
+        {
+            var screen = SystemParameters.WorkArea;
+            Left = Math.Max(screen.Left, Math.Min(menuArea.Left, screen.Right - ActualWidth));
+            Top = Math.Max(screen.Top, Math.Min(menuArea.Bottom, screen.Bottom) - ActualHeight);
         }
 
         private void Fill()
@@ -555,6 +565,7 @@ namespace IpWidget
         private ContextMenu menu;
         private Texts texts;
         private OptionsWindow optionsWindow;
+        private Rect menuArea;
 
         [DllImport("user32.dll")]
         private static extern bool SetForegroundWindow(IntPtr hwnd);
@@ -603,8 +614,11 @@ namespace IpWidget
                 copyItem.IsEnabled = getInfo() != null;
                 autostartItem.IsChecked = Settings.IsAutostartEnabled();
                 // Without the foreground and the focus the menu would not close on a click outside of it or on Esc.
-                SetForegroundWindow(((HwndSource)PresentationSource.FromVisual(contextMenu)).Handle);
+                var source = (HwndSource)PresentationSource.FromVisual(contextMenu);
+                SetForegroundWindow(source.Handle);
                 contextMenu.Focus();
+                var corner = source.CompositionTarget.TransformFromDevice.Transform(contextMenu.PointToScreen(new Point()));
+                menuArea = new Rect(corner, contextMenu.RenderSize);
             };
             return contextMenu;
         }
@@ -630,7 +644,7 @@ namespace IpWidget
         {
             if (optionsWindow == null)
             {
-                optionsWindow = new OptionsWindow(OnOptionsChanged);
+                optionsWindow = new OptionsWindow(menuArea, OnOptionsChanged);
                 optionsWindow.Closed += (sender, args) => optionsWindow = null;
                 optionsWindow.Show();
             }
