@@ -704,6 +704,8 @@ namespace IpWidget
         private static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(10);
         private static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(30);
         private static readonly TimeSpan NetworkSettleDelay = TimeSpan.FromSeconds(3);
+        private static readonly TimeSpan DefaultSpeedPause = TimeSpan.FromHours(1);
+        private const int TooManyRequests = 429;
 
         private readonly TextBlock ipText = new TextBlock { FontSize = 12 };
         private readonly TextBlock placeText = new TextBlock { FontSize = 11 };
@@ -718,6 +720,8 @@ namespace IpWidget
         private string status;
         private string measuredIp;
         private string speed;
+        private string pausedIp;
+        private DateTime speedPauseEnd;
         private bool isLoading;
         private bool isReloadRequested;
 
@@ -754,7 +758,7 @@ namespace IpWidget
         {
             options = WidgetOptions.Load();
             Render();
-            if ((options.ShowSpeed && measuredIp == null) || (currentInfo != null && IsFlagMissing(currentInfo)))
+            if ((options.ShowSpeed && measuredIp == null && !IsSpeedPaused(currentInfo)) || (currentInfo != null && IsFlagMissing(currentInfo)))
             {
                 ScheduleRefresh(TimeSpan.Zero);
             }
@@ -820,7 +824,7 @@ namespace IpWidget
                 if (info.Ip != measuredIp)
                 {
                     measuredIp = null;
-                    speed = "...";
+                    speed = IsSpeedPaused(info) ? "-" : "...";
                 }
                 ShowInfo(info);
                 if (IsFlagMissing(info))
@@ -828,7 +832,7 @@ namespace IpWidget
                     await flag.Load(info.CountryCode);
                     ShowInfo(info);
                 }
-                if (measuredIp == null && options.ShowSpeed)
+                if (measuredIp == null && options.ShowSpeed && !IsSpeedPaused(info))
                 {
                     await MeasureSpeed(info.Ip);
                     ShowInfo(info);
@@ -863,6 +867,24 @@ namespace IpWidget
             return options.ShowFlag && !flag.IsLoaded(info.CountryCode);
         }
 
+        // The limit applies to an IP, so the pause ends when the IP changes.
+        private bool IsSpeedPaused(IpInfo info)
+        {
+            return info != null && info.Ip == pausedIp && DateTime.UtcNow < speedPauseEnd;
+        }
+
+        private void PauseSpeedIfLimited(string ip, HttpWebResponse response)
+        {
+            if (response == null || (int)response.StatusCode != TooManyRequests)
+            {
+                return;
+            }
+            int seconds;
+            var isParsed = int.TryParse(response.Headers[HttpResponseHeader.RetryAfter], out seconds);
+            pausedIp = ip;
+            speedPauseEnd = DateTime.UtcNow + (isParsed ? TimeSpan.FromSeconds(seconds) : DefaultSpeedPause);
+        }
+
         private async Task MeasureSpeed(string ip)
         {
             try
@@ -871,9 +893,10 @@ namespace IpWidget
                 speed = mbps.ToString(mbps < 10 ? "0.0" : "0");
                 measuredIp = ip;
             }
-            catch (WebException)
+            catch (WebException e)
             {
                 speed = "-";
+                PauseSpeedIfLimited(ip, e.Response as HttpWebResponse);
             }
             catch (IOException)
             {
