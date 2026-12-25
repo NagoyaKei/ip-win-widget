@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -43,6 +44,82 @@ namespace IpWidget
         }
     }
 
+    internal sealed class Texts
+    {
+        private static readonly Texts English = new Texts
+        {
+            LanguageCode = "en",
+            LanguageName = "English",
+            NotDetected = "Unknown",
+            Loading = "Loading...",
+            NoConnection = "No connection",
+            ServiceError = "Service error",
+            Refresh = "Refresh",
+            CopyIp = "Copy IP",
+            Autostart = "Start with Windows",
+            Options = "Settings...",
+            Exit = "Exit",
+            CopyFailed = "Could not copy the IP: the clipboard is used by another program.",
+            OptionsTitle = "IP Widget settings",
+            ShowIp = "Show IP",
+            ShowCountry = "Show country",
+            UseCountryCode = "Country code instead of name",
+            ShowCity = "Show city",
+            ShowProvider = "Show provider",
+            Language = "Language"
+        };
+
+        private static readonly Texts Russian = new Texts
+        {
+            LanguageCode = "ru",
+            LanguageName = "Русский",
+            NotDetected = "не определено",
+            Loading = "Загрузка...",
+            NoConnection = "Нет соединения",
+            ServiceError = "Ошибка сервиса",
+            Refresh = "Обновить",
+            CopyIp = "Копировать IP",
+            Autostart = "Запускать вместе с Windows",
+            Options = "Настройки...",
+            Exit = "Выход",
+            CopyFailed = "Не удалось скопировать IP: буфер обмена занят другой программой.",
+            OptionsTitle = "Настройки IP Widget",
+            ShowIp = "Показывать IP",
+            ShowCountry = "Показывать страну",
+            UseCountryCode = "Код страны вместо названия",
+            ShowCity = "Показывать город",
+            ShowProvider = "Показывать провайдера",
+            Language = "Язык"
+        };
+
+        public static readonly Texts[] All = { English, Russian };
+
+        public string LanguageCode { get; private set; }
+        public string LanguageName { get; private set; }
+        public string NotDetected { get; private set; }
+        public string Loading { get; private set; }
+        public string NoConnection { get; private set; }
+        public string ServiceError { get; private set; }
+        public string Refresh { get; private set; }
+        public string CopyIp { get; private set; }
+        public string Autostart { get; private set; }
+        public string Options { get; private set; }
+        public string Exit { get; private set; }
+        public string CopyFailed { get; private set; }
+        public string OptionsTitle { get; private set; }
+        public string ShowIp { get; private set; }
+        public string ShowCountry { get; private set; }
+        public string UseCountryCode { get; private set; }
+        public string ShowCity { get; private set; }
+        public string ShowProvider { get; private set; }
+        public string Language { get; private set; }
+
+        public static Texts For(string languageCode)
+        {
+            return All.FirstOrDefault(texts => texts.LanguageCode == languageCode) ?? English;
+        }
+    }
+
     internal sealed class IpInfo
     {
         public string Ip { get; set; }
@@ -54,19 +131,19 @@ namespace IpWidget
 
     internal static class IpInfoClient
     {
-        private const string Url = "https://ipwho.is/?lang=ru&fields=success,message,ip,country,country_code,city,connection";
+        private const string UrlFormat = "https://ipwho.is/?lang={0}&fields=success,message,ip,country,country_code,city,connection";
         private const int TimeoutMs = 10000;
         private const int Ipv4Attempts = 2;
         private static readonly TimeSpan Ipv4RetryDelay = TimeSpan.FromSeconds(2);
 
-        public static IpInfo Load()
+        public static IpInfo Load(Texts texts)
         {
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             for (var attempt = 0; attempt < Ipv4Attempts; attempt++)
             {
                 try
                 {
-                    return Request(true);
+                    return Request(texts, true);
                 }
                 catch (WebException e)
                 {
@@ -78,12 +155,12 @@ namespace IpWidget
                 // A short IPv4 failure must not replace the address with an IPv6 one.
                 Thread.Sleep(Ipv4RetryDelay);
             }
-            return Request(false);
+            return Request(texts, false);
         }
 
-        private static IpInfo Request(bool ipv4Only)
+        private static IpInfo Request(Texts texts, bool ipv4Only)
         {
-            var request = (HttpWebRequest)WebRequest.Create(Url);
+            var request = (HttpWebRequest)WebRequest.Create(string.Format(UrlFormat, texts.LanguageCode));
             request.Timeout = TimeoutMs;
             request.ReadWriteTimeout = TimeoutMs;
             // A reused connection would keep reporting the old address after a VPN switch.
@@ -93,7 +170,7 @@ namespace IpWidget
             using (var response = request.GetResponse())
             using (var reader = new StreamReader(response.GetResponseStream()))
             {
-                return Parse(reader.ReadToEnd());
+                return Parse(reader.ReadToEnd(), texts);
             }
         }
 
@@ -107,7 +184,7 @@ namespace IpWidget
             return null;
         }
 
-        private static IpInfo Parse(string json)
+        private static IpInfo Parse(string json, Texts texts)
         {
             var data = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
             if (data == null || !true.Equals(GetValue(data, "success")))
@@ -116,10 +193,10 @@ namespace IpWidget
             }
             return new IpInfo
             {
-                Ip = GetText(data, "ip"),
-                Country = GetText(data, "country"),
+                Ip = GetText(data, "ip", texts.NotDetected),
+                Country = GetText(data, "country", texts.NotDetected),
                 CountryCode = GetValue(data, "country_code") as string,
-                City = GetText(data, "city"),
+                City = GetText(data, "city", texts.NotDetected),
                 Provider = GetNestedText(data, "connection", "isp")
             };
         }
@@ -136,10 +213,10 @@ namespace IpWidget
             return data.TryGetValue(key, out value) ? value : null;
         }
 
-        private static string GetText(Dictionary<string, object> data, string key)
+        private static string GetText(Dictionary<string, object> data, string key, string defaultText)
         {
             var text = GetValue(data, key) as string;
-            return string.IsNullOrEmpty(text) ? "не определено" : text;
+            return string.IsNullOrEmpty(text) ? defaultText : text;
         }
     }
 
@@ -206,6 +283,7 @@ namespace IpWidget
         public bool UseCountryCode { get; set; }
         public bool ShowCity { get; set; }
         public bool ShowProvider { get; set; }
+        public string Language { get; set; }
 
         public static WidgetOptions Load()
         {
@@ -215,7 +293,8 @@ namespace IpWidget
                 ShowCountry = LoadValue("ShowCountry"),
                 UseCountryCode = LoadValue("UseCountryCode", false),
                 ShowCity = LoadValue("ShowCity"),
-                ShowProvider = LoadValue("ShowProvider")
+                ShowProvider = LoadValue("ShowProvider"),
+                Language = Registry.GetValue(Key, "Language", null) as string ?? CultureInfo.CurrentUICulture.TwoLetterISOLanguageName
             };
         }
 
@@ -226,6 +305,7 @@ namespace IpWidget
             SaveValue("UseCountryCode", UseCountryCode);
             SaveValue("ShowCity", ShowCity);
             SaveValue("ShowProvider", ShowProvider);
+            Registry.SetValue(Key, "Language", Language);
         }
 
         private static bool LoadValue(string name, bool defaultValue = true)
@@ -249,17 +329,38 @@ namespace IpWidget
         public OptionsWindow(Action onChanged)
         {
             this.onChanged = onChanged;
-            Title = "Настройки IP Widget";
             Width = 300;
             SizeToContent = SizeToContent.Height;
             ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Content = panel;
-            AddOption("Показывать IP", options.ShowIp, value => options.ShowIp = value);
-            AddOption("Показывать страну", options.ShowCountry, value => options.ShowCountry = value);
-            AddOption("Код страны вместо названия", options.UseCountryCode, value => options.UseCountryCode = value);
-            AddOption("Показывать город", options.ShowCity, value => options.ShowCity = value);
-            AddOption("Показывать провайдера", options.ShowProvider, value => options.ShowProvider = value);
+            Fill();
+        }
+
+        private void Fill()
+        {
+            var texts = Texts.For(options.Language);
+            Title = texts.OptionsTitle;
+            panel.Children.Clear();
+            AddOption(texts.ShowIp, options.ShowIp, value => options.ShowIp = value);
+            AddOption(texts.ShowCountry, options.ShowCountry, value => options.ShowCountry = value);
+            AddOption(texts.UseCountryCode, options.UseCountryCode, value => options.UseCountryCode = value);
+            AddOption(texts.ShowCity, options.ShowCity, value => options.ShowCity = value);
+            AddOption(texts.ShowProvider, options.ShowProvider, value => options.ShowProvider = value);
+            AddLanguages(texts);
+        }
+
+        private void AddLanguages(Texts current)
+        {
+            panel.Children.Add(new TextBlock { Text = current.Language, Margin = new Thickness(0, 4, 0, 4) });
+            var languages = new ComboBox { ItemsSource = Texts.All, DisplayMemberPath = "LanguageName", SelectedItem = current };
+            languages.SelectionChanged += (sender, args) =>
+            {
+                Apply(() => options.Language = ((Texts)languages.SelectedItem).LanguageCode);
+                // The list cannot be replaced while it is still handling the selection.
+                Dispatcher.BeginInvoke(new Action(Fill));
+            };
+            panel.Children.Add(languages);
         }
 
         private void AddOption(string text, bool isChecked, Action<bool> setValue)
@@ -452,6 +553,7 @@ namespace IpWidget
         private readonly ManualResetEventSlim isReady = new ManualResetEventSlim();
         private Dispatcher dispatcher;
         private ContextMenu menu;
+        private Texts texts;
         private OptionsWindow optionsWindow;
 
         [DllImport("user32.dll")]
@@ -484,17 +586,18 @@ namespace IpWidget
 
         private ContextMenu CreateMenu()
         {
-            var copyItem = CreateMenuItem("Копировать IP", CopyIp);
-            var autostartItem = new MenuItem { Header = "Запускать вместе с Windows", IsCheckable = true };
+            texts = Texts.For(WidgetOptions.Load().Language);
+            var copyItem = CreateMenuItem(texts.CopyIp, CopyIp);
+            var autostartItem = new MenuItem { Header = texts.Autostart, IsCheckable = true };
             autostartItem.Click += (sender, args) => Settings.SetAutostart(autostartItem.IsChecked);
 
             var contextMenu = new ContextMenu { Placement = PlacementMode.MousePoint };
-            contextMenu.Items.Add(CreateMenuItem("Обновить", refresh));
+            contextMenu.Items.Add(CreateMenuItem(texts.Refresh, refresh));
             contextMenu.Items.Add(copyItem);
             contextMenu.Items.Add(autostartItem);
-            contextMenu.Items.Add(CreateMenuItem("Настройки...", OpenOptions));
+            contextMenu.Items.Add(CreateMenuItem(texts.Options, OpenOptions));
             contextMenu.Items.Add(new Separator());
-            contextMenu.Items.Add(CreateMenuItem("Выход", exit));
+            contextMenu.Items.Add(CreateMenuItem(texts.Exit, exit));
             contextMenu.Opened += (sender, args) =>
             {
                 copyItem.IsEnabled = getInfo() != null;
@@ -519,7 +622,7 @@ namespace IpWidget
             }
             catch (ExternalException)
             {
-                MessageBox.Show("Не удалось скопировать IP: буфер обмена занят другой программой.", "IP Widget");
+                MessageBox.Show(texts.CopyFailed, "IP Widget");
             }
         }
 
@@ -527,11 +630,17 @@ namespace IpWidget
         {
             if (optionsWindow == null)
             {
-                optionsWindow = new OptionsWindow(applyOptions);
+                optionsWindow = new OptionsWindow(OnOptionsChanged);
                 optionsWindow.Closed += (sender, args) => optionsWindow = null;
                 optionsWindow.Show();
             }
             optionsWindow.Activate();
+        }
+
+        private void OnOptionsChanged()
+        {
+            menu = CreateMenu();
+            applyOptions();
         }
 
         private static MenuItem CreateMenuItem(string header, Action action)
@@ -578,7 +687,7 @@ namespace IpWidget
         public void Start()
         {
             NetworkChange.NetworkAddressChanged += OnNetworkChanged;
-            ShowStatus("Загрузка...");
+            ShowStatus(Texts.For(options.Language).Loading);
             layoutTimer.Start();
             Refresh();
         }
@@ -594,8 +703,14 @@ namespace IpWidget
 
         private void ApplyOptions()
         {
+            var oldLanguage = options.Language;
             options = WidgetOptions.Load();
             Render();
+            if (options.Language != oldLanguage)
+            {
+                // The service translates the names of places, so they have to be loaded again.
+                ScheduleRefresh(TimeSpan.Zero);
+            }
         }
 
         private FrameworkElement CreateContent()
@@ -654,7 +769,8 @@ namespace IpWidget
         {
             try
             {
-                ShowInfo(await Task.Run(() => IpInfoClient.Load()));
+                var texts = Texts.For(options.Language);
+                ShowInfo(await Task.Run(() => IpInfoClient.Load(texts)));
                 return RefreshInterval;
             }
             catch (WebException e)
@@ -681,14 +797,14 @@ namespace IpWidget
 
         private TimeSpan ShowConnectionError()
         {
-            ShowStatus("Нет соединения");
+            ShowStatus(Texts.For(options.Language).NoConnection);
             return RetryInterval;
         }
 
         // Frequent retries would only prolong a rate limit of the service.
         private TimeSpan ShowServiceError()
         {
-            ShowStatus("Ошибка сервиса");
+            ShowStatus(Texts.For(options.Language).ServiceError);
             return RefreshInterval;
         }
 
