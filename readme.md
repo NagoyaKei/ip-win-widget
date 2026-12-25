@@ -30,16 +30,6 @@ Download `IpWidget.exe` from [Releases](https://github.com/NagoyaKei/ip-win-widg
 - The data is updated every 10 minutes and when the network changes, for example when a VPN is turned on.
 - An internet connection is required: the data comes from ipwho.is.
 
-## Colors
-
-The colors of the icon, also the base for styling the application:
-
-- `#6E56CF` - purple, background
-- `#FFFFFF` - white, digits
-- `#FFD60A` - yellow, dots
-
-The source of the icon is `icon.svg`, the program embeds `icon.ico`.
-
 ## Build
 
 Close the widget and run `build.cmd`.
@@ -77,16 +67,6 @@ The `desktop-version` folder contains the first version, with a window on the de
 
 - Данные обновляются каждые 10 минут и при смене сети, например при включении VPN.
 - Для работы нужен интернет: данные берутся с ipwho.is.
-
-### Цвета
-
-Цвета иконки, они же основа для оформления приложения:
-
-- `#6E56CF` - фиолетовый, фон
-- `#FFFFFF` - белый, цифры
-- `#FFD60A` - жёлтый, точки
-
-Исходник иконки - `icon.svg`, в программу встраивается `icon.ico`.
 
 ### Сборка
 
