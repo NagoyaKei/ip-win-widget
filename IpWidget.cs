@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -15,10 +14,8 @@ using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
@@ -52,44 +49,36 @@ namespace IpWidget
         public string Country { get; set; }
         public string CountryCode { get; set; }
         public string City { get; set; }
-        public string Type { get; set; }
-        public Flag Flag { get; set; }
-        public Connection Connection { get; set; }
-    }
-
-    internal sealed class Flag
-    {
-        public string Image { get; set; }
-        public string Emoji { get; set; }
-        public string EmojiUnicode { get; set; }
-    }
-    
-    internal sealed class Connection
-    {
-        public string Organization { get; set; }
         public string Provider { get; set; }
     }
 
     internal static class IpInfoClient
     {
-        private const string Url = "https://ipwho.is/?lang=ru&fields=success,message,ip,country,city,country_code,flag,connection,type";
+        private const string Url = "https://ipwho.is/?lang=ru&fields=success,message,ip,country,country_code,city,connection";
         private const int TimeoutMs = 10000;
+        private const int Ipv4Attempts = 2;
+        private static readonly TimeSpan Ipv4RetryDelay = TimeSpan.FromSeconds(2);
 
         public static IpInfo Load()
         {
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-            try
+            for (var attempt = 0; attempt < Ipv4Attempts; attempt++)
             {
-                return Request(true);
-            }
-            catch (WebException e)
-            {
-                if (e.Response != null)
+                try
                 {
-                    throw;
+                    return Request(true);
                 }
-                return Request(false);
+                catch (WebException e)
+                {
+                    if (e.Response != null)
+                    {
+                        throw;
+                    }
+                }
+                // A short IPv4 failure must not replace the address with an IPv6 one.
+                Thread.Sleep(Ipv4RetryDelay);
             }
+            return Request(false);
         }
 
         private static IpInfo Request(bool ipv4Only)
@@ -131,32 +120,14 @@ namespace IpWidget
                 Country = GetText(data, "country"),
                 CountryCode = GetValue(data, "country_code") as string,
                 City = GetText(data, "city"),
-                Flag = ParseFlag(GetValue(data, "flag") as Dictionary<string, object>),
-                Connection = ParseConnection(GetValue(data, "connection") as Dictionary<string, object>)
+                Provider = GetNestedText(data, "connection", "isp")
             };
         }
 
-        private static Flag ParseFlag(Dictionary<string, object> data)
+        private static string GetNestedText(Dictionary<string, object> data, string key, string nestedKey)
         {
-            if (data == null)
-            {
-                return null;
-            }
-            return new Flag
-            {
-                Image = GetValue(data, "img") as string,
-                Emoji = GetValue(data, "emoji") as string,
-                EmojiUnicode = GetValue(data, "emoji_unicode") as string
-            };
-        }
-
-        private static Connection ParseConnection(Dictionary<string, object> data)
-        {
-            if (data == null)
-            {
-                return null;
-            }
-            return new Connection { Organization = GetValue(data, "org") as string, Provider = GetValue(data, "isp") as string };
+            var nested = GetValue(data, key) as Dictionary<string, object>;
+            return nested == null ? "" : GetValue(nested, nestedKey) as string ?? "";
         }
 
         private static object GetValue(Dictionary<string, object> data, string key)
@@ -172,160 +143,11 @@ namespace IpWidget
         }
     }
 
-    internal sealed class RemoteImage
-    {
-        private const int TimeoutMs = 10000;
-
-        private readonly string urlFormat;
-        private string loadedKey;
-        private ImageSource source;
-
-        public RemoteImage(string urlFormat)
-        {
-            this.urlFormat = urlFormat;
-        }
-
-        public bool IsLoaded(string key)
-        {
-            return key == loadedKey;
-        }
-
-        public ImageSource Get(string key)
-        {
-            return IsLoaded(key) ? source : null;
-        }
-
-        public async Task Load(string key)
-        {
-            source = null;
-            loadedKey = null;
-            if (string.IsNullOrEmpty(key))
-            {
-                return;
-            }
-            var url = string.Format(urlFormat, Uri.EscapeDataString(key.ToLowerInvariant()));
-            source = await Task.Run(() => TryDownload(url));
-            if (source != null)
-            {
-                loadedKey = key;
-            }
-        }
-
-        private static ImageSource TryDownload(string url)
-        {
-            try
-            {
-                return Download(url);
-            }
-            catch (WebException)
-            {
-            }
-            catch (IOException)
-            {
-            }
-            catch (NotSupportedException)
-            {
-            }
-            return null;
-        }
-
-        private static ImageSource Download(string url)
-        {
-            var request = (HttpWebRequest)WebRequest.Create(url);
-            request.Timeout = TimeoutMs;
-            request.ReadWriteTimeout = TimeoutMs;
-            // A reused connection would be dead after a VPN switch.
-            request.KeepAlive = false;
-            using (var response = request.GetResponse())
-            using (var content = new MemoryStream())
-            {
-                response.GetResponseStream().CopyTo(content);
-                content.Position = 0;
-                return BitmapFrame.Create(content, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-            }
-        }
-    }
-
-    internal static class SpeedMeter
-    {
-        private const string Url = "https://speed.cloudflare.com/__down?bytes=10000000";
-        private const int ConnectionCount = 6;
-        private const int TimeoutMs = 10000;
-        private const int BufferSize = 65536;
-        // TCP needs time to reach the full speed of the channel, so the beginning is not counted.
-        private static readonly TimeSpan WarmUp = TimeSpan.FromSeconds(1);
-        private static readonly TimeSpan MaxDuration = TimeSpan.FromSeconds(1.5);
-
-        public static double MeasureMbps()
-        {
-            var requests = Enumerable.Range(0, ConnectionCount).Select(i => CreateRequest()).ToList();
-            try
-            {
-                var responses = Task.WhenAll(requests.Select(request => RunBlocking(() => request.GetResponse()))).GetAwaiter().GetResult();
-                return MeasureMbps(responses);
-            }
-            finally
-            {
-                // Closing a response that is not read to the end could wait for the rest of it.
-                requests.ForEach(request => request.Abort());
-            }
-        }
-
-        private static HttpWebRequest CreateRequest()
-        {
-            var request = (HttpWebRequest)WebRequest.Create(Url);
-            request.Timeout = TimeoutMs;
-            request.ReadWriteTimeout = TimeoutMs;
-            request.KeepAlive = false;
-            request.ServicePoint.ConnectionLimit = ConnectionCount;
-            return request;
-        }
-
-        private static double MeasureMbps(WebResponse[] responses)
-        {
-            long total = 0;
-            var stopwatch = Stopwatch.StartNew();
-            var downloads = responses.Select(response => RunBlocking(() => Read(response, count => Interlocked.Add(ref total, count)))).ToArray();
-            var startTime = TimeSpan.Zero;
-            long startTotal = 0;
-            // The measurement ends with the first finished download, because the rest would not fill the channel.
-            if (Task.WaitAny(downloads, WarmUp) < 0)
-            {
-                startTime = stopwatch.Elapsed;
-                startTotal = Interlocked.Read(ref total);
-                Task.WaitAny(downloads, MaxDuration);
-            }
-            var seconds = (stopwatch.Elapsed - startTime).TotalSeconds;
-            var bytes = Interlocked.Read(ref total) - startTotal;
-            var failed = downloads.FirstOrDefault(download => download.IsFaulted);
-            if (failed != null)
-            {
-                failed.GetAwaiter().GetResult();
-            }
-            return bytes * 8 / 1e6 / seconds;
-        }
-
-        private static bool Read(WebResponse response, Action<int> onRead)
-        {
-            var stream = response.GetResponseStream();
-            var buffer = new byte[BufferSize];
-            int count;
-            while ((count = stream.Read(buffer, 0, buffer.Length)) > 0)
-            {
-                onRead(count);
-            }
-            return true;
-        }
-
-        private static Task<T> RunBlocking<T>(Func<T> function)
-        {
-            return Task.Factory.StartNew(function, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        }
-    }
-
     internal static class Settings
     {
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        // Task Manager keeps its own switch here. The lowest bit of the first byte means "disabled", no value means "enabled".
+        private const string ApprovalKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
         private const string RunValueName = "IpWidget";
 
         private static string RunCommand
@@ -337,7 +159,7 @@ namespace IpWidget
         {
             using (var key = Registry.CurrentUser.CreateSubKey(RunKey))
             {
-                return RunCommand.Equals(key.GetValue(RunValueName) as string, StringComparison.OrdinalIgnoreCase);
+                return RunCommand.Equals(key.GetValue(RunValueName) as string, StringComparison.OrdinalIgnoreCase) && !IsDisabledInTaskManager();
             }
         }
 
@@ -348,11 +170,29 @@ namespace IpWidget
                 if (enabled)
                 {
                     key.SetValue(RunValueName, RunCommand);
+                    EnableInTaskManager();
                 }
                 else
                 {
                     key.DeleteValue(RunValueName, false);
                 }
+            }
+        }
+
+        private static bool IsDisabledInTaskManager()
+        {
+            using (var key = Registry.CurrentUser.CreateSubKey(ApprovalKey))
+            {
+                var state = key.GetValue(RunValueName) as byte[];
+                return state != null && state.Length > 0 && (state[0] & 1) == 1;
+            }
+        }
+
+        private static void EnableInTaskManager()
+        {
+            using (var key = Registry.CurrentUser.CreateSubKey(ApprovalKey))
+            {
+                key.DeleteValue(RunValueName, false);
             }
         }
     }
@@ -362,10 +202,9 @@ namespace IpWidget
         private const string Key = @"HKEY_CURRENT_USER\Software\IpWidget";
 
         public bool ShowIp { get; set; }
-        public bool ShowSpeed { get; set; }
         public bool ShowCountry { get; set; }
+        public bool UseCountryCode { get; set; }
         public bool ShowCity { get; set; }
-        public bool ShowFlag { get; set; }
         public bool ShowProvider { get; set; }
 
         public static WidgetOptions Load()
@@ -373,10 +212,9 @@ namespace IpWidget
             return new WidgetOptions
             {
                 ShowIp = LoadValue("ShowIp"),
-                ShowSpeed = LoadValue("ShowSpeed"),
                 ShowCountry = LoadValue("ShowCountry"),
+                UseCountryCode = LoadValue("UseCountryCode", false),
                 ShowCity = LoadValue("ShowCity"),
-                ShowFlag = LoadValue("ShowFlag"),
                 ShowProvider = LoadValue("ShowProvider")
             };
         }
@@ -384,16 +222,16 @@ namespace IpWidget
         public void Save()
         {
             SaveValue("ShowIp", ShowIp);
-            SaveValue("ShowSpeed", ShowSpeed);
             SaveValue("ShowCountry", ShowCountry);
+            SaveValue("UseCountryCode", UseCountryCode);
             SaveValue("ShowCity", ShowCity);
-            SaveValue("ShowFlag", ShowFlag);
             SaveValue("ShowProvider", ShowProvider);
         }
 
-        private static bool LoadValue(string name)
+        private static bool LoadValue(string name, bool defaultValue = true)
         {
-            return !0.Equals(Registry.GetValue(Key, name, 1));
+            // GetValue returns null instead of the default when the key does not exist.
+            return !0.Equals(Registry.GetValue(Key, name, null) ?? (defaultValue ? 1 : 0));
         }
 
         private static void SaveValue(string name, bool value)
@@ -418,10 +256,9 @@ namespace IpWidget
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Content = panel;
             AddOption("Показывать IP", options.ShowIp, value => options.ShowIp = value);
-            AddOption("Показывать скорость", options.ShowSpeed, value => options.ShowSpeed = value);
             AddOption("Показывать страну", options.ShowCountry, value => options.ShowCountry = value);
+            AddOption("Код страны вместо названия", options.UseCountryCode, value => options.UseCountryCode = value);
             AddOption("Показывать город", options.ShowCity, value => options.ShowCity = value);
-            AddOption("Показывать флаг", options.ShowFlag, value => options.ShowFlag = value);
             AddOption("Показывать провайдера", options.ShowProvider, value => options.ShowProvider = value);
         }
 
@@ -463,6 +300,7 @@ namespace IpWidget
         private IntPtr taskbar;
         private IntPtr buttons;
         private IntPtr tray;
+        private bool isDetached;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct Rect
@@ -500,7 +338,7 @@ namespace IpWidget
 
         public void Update()
         {
-            if ((source == null || source.IsDisposed) && !TryAttach())
+            if (isDetached || ((source == null || source.IsDisposed) && !TryAttach()))
             {
                 return;
             }
@@ -524,6 +362,7 @@ namespace IpWidget
 
         public void Detach()
         {
+            isDetached = true;
             if (source == null || source.IsDisposed)
             {
                 return;
@@ -670,9 +509,17 @@ namespace IpWidget
         private void CopyIp()
         {
             var info = getInfo();
-            if (info != null)
+            if (info == null)
             {
-                Clipboard.SetDataObject(info.Ip);
+                return;
+            }
+            try
+            {
+                Clipboard.SetDataObject(info.Ip, true);
+            }
+            catch (ExternalException)
+            {
+                MessageBox.Show("Не удалось скопировать IP: буфер обмена занят другой программой.", "IP Widget");
             }
         }
 
@@ -697,31 +544,22 @@ namespace IpWidget
 
     internal sealed class TaskbarWidget
     {
-        private const double FlagHeight = 9;
         private const int MaxProviderLength = 20;
         private const string ThemeKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
         private static readonly TimeSpan LayoutInterval = TimeSpan.FromMilliseconds(500);
         private static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(10);
         private static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(30);
         private static readonly TimeSpan NetworkSettleDelay = TimeSpan.FromSeconds(3);
-        private static readonly TimeSpan DefaultSpeedPause = TimeSpan.FromHours(1);
-        private const int TooManyRequests = 429;
 
         private readonly TextBlock ipText = new TextBlock { FontSize = 12 };
         private readonly TextBlock placeText = new TextBlock { FontSize = 11 };
         private readonly DispatcherTimer layoutTimer = new DispatcherTimer { Interval = LayoutInterval };
         private readonly DispatcherTimer refreshTimer = new DispatcherTimer();
         private readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
-        // The flag from ipwho.is is an SVG, which WPF cannot show.
-        private readonly RemoteImage flag = new RemoteImage("https://flagcdn.com/w40/{0}.png");
         private readonly TaskbarHost host;
         private volatile IpInfo currentInfo;
         private WidgetOptions options = WidgetOptions.Load();
         private string status;
-        private string measuredIp;
-        private string speed;
-        private string pausedIp;
-        private DateTime speedPauseEnd;
         private bool isLoading;
         private bool isReloadRequested;
 
@@ -758,10 +596,6 @@ namespace IpWidget
         {
             options = WidgetOptions.Load();
             Render();
-            if ((options.ShowSpeed && measuredIp == null && !IsSpeedPaused(currentInfo)) || (currentInfo != null && IsFlagMissing(currentInfo)))
-            {
-                ScheduleRefresh(TimeSpan.Zero);
-            }
         }
 
         private FrameworkElement CreateContent()
@@ -811,97 +645,51 @@ namespace IpWidget
             refreshTimer.Stop();
             isLoading = true;
             isReloadRequested = false;
-            var isLoaded = await LoadAndShow();
+            var nextDelay = await LoadAndShow();
             isLoading = false;
-            ScheduleRefresh(isReloadRequested ? NetworkSettleDelay : isLoaded ? RefreshInterval : RetryInterval);
+            ScheduleRefresh(isReloadRequested ? NetworkSettleDelay : nextDelay);
         }
 
-        private async Task<bool> LoadAndShow()
+        private async Task<TimeSpan> LoadAndShow()
         {
             try
             {
-                var info = await Task.Run(() => IpInfoClient.Load());
-                if (info.Ip != measuredIp)
-                {
-                    measuredIp = null;
-                    speed = IsSpeedPaused(info) ? "-" : "...";
-                }
-                ShowInfo(info);
-                if (IsFlagMissing(info))
-                {
-                    await flag.Load(info.CountryCode);
-                    ShowInfo(info);
-                }
-                if (measuredIp == null && options.ShowSpeed && !IsSpeedPaused(info))
-                {
-                    await MeasureSpeed(info.Ip);
-                    ShowInfo(info);
-                }
-                return true;
-            }
-            catch (WebException)
-            {
-                ShowStatus("Нет соединения");
-            }
-            catch (IOException)
-            {
-                ShowStatus("Нет соединения");
-            }
-            catch (InvalidDataException)
-            {
-                ShowStatus("Ошибка сервиса");
-            }
-            catch (ArgumentException)
-            {
-                ShowStatus("Ошибка сервиса");
-            }
-            catch (InvalidOperationException)
-            {
-                ShowStatus("Ошибка сервиса");
-            }
-            return false;
-        }
-
-        private bool IsFlagMissing(IpInfo info)
-        {
-            return options.ShowFlag && !flag.IsLoaded(info.CountryCode);
-        }
-
-        // The limit applies to an IP, so the pause ends when the IP changes.
-        private bool IsSpeedPaused(IpInfo info)
-        {
-            return info != null && info.Ip == pausedIp && DateTime.UtcNow < speedPauseEnd;
-        }
-
-        private void PauseSpeedIfLimited(string ip, HttpWebResponse response)
-        {
-            if (response == null || (int)response.StatusCode != TooManyRequests)
-            {
-                return;
-            }
-            int seconds;
-            var isParsed = int.TryParse(response.Headers[HttpResponseHeader.RetryAfter], out seconds);
-            pausedIp = ip;
-            speedPauseEnd = DateTime.UtcNow + (isParsed ? TimeSpan.FromSeconds(seconds) : DefaultSpeedPause);
-        }
-
-        private async Task MeasureSpeed(string ip)
-        {
-            try
-            {
-                var mbps = await Task.Run(() => SpeedMeter.MeasureMbps());
-                speed = mbps.ToString(mbps < 10 ? "0.0" : "0");
-                measuredIp = ip;
+                ShowInfo(await Task.Run(() => IpInfoClient.Load()));
+                return RefreshInterval;
             }
             catch (WebException e)
             {
-                speed = "-";
-                PauseSpeedIfLimited(ip, e.Response as HttpWebResponse);
+                return e.Response == null ? ShowConnectionError() : ShowServiceError();
             }
             catch (IOException)
             {
-                speed = "-";
+                return ShowConnectionError();
             }
+            catch (InvalidDataException)
+            {
+                return ShowServiceError();
+            }
+            catch (ArgumentException)
+            {
+                return ShowServiceError();
+            }
+            catch (InvalidOperationException)
+            {
+                return ShowServiceError();
+            }
+        }
+
+        private TimeSpan ShowConnectionError()
+        {
+            ShowStatus("Нет соединения");
+            return RetryInterval;
+        }
+
+        // Frequent retries would only prolong a rate limit of the service.
+        private TimeSpan ShowServiceError()
+        {
+            ShowStatus("Ошибка сервиса");
+            return RefreshInterval;
         }
 
         private void ShowInfo(IpInfo info)
@@ -920,24 +708,25 @@ namespace IpWidget
         private void Render()
         {
             var info = currentInfo;
-            var ipLine = info == null ? status : JoinVisible(" ", options.ShowIp ? info.Ip : "", options.ShowSpeed ? "↓" + speed : "");
-            var placeLine = info == null
-                ? ""
-                : JoinVisible(", ", options.ShowCountry ? info.Country : "", options.ShowCity ? info.City : "", options.ShowProvider ? GetProvider(info) : "");
-            var visibleFlag = info != null && options.ShowFlag ? flag.Get(info.CountryCode) : null;
-            if (ipLine.Length == 0 && placeLine.Length == 0 && visibleFlag == null)
+            var ipLine = info == null ? status : JoinVisible(" ", options.ShowIp ? info.Ip : "", options.ShowProvider ? Shorten(info.Provider) : "");
+            var placeLine = info == null ? "" : JoinVisible(", ", options.ShowCountry ? GetCountry(info) : "", options.ShowCity ? info.City : "");
+            if (ipLine.Length == 0 && placeLine.Length == 0)
             {
                 // An empty widget could not be clicked to open the menu and bring the lines back.
                 ipLine = "IP";
             }
-            SetLine(ipText, ipLine, null);
-            SetLine(placeText, placeLine, visibleFlag);
+            SetLine(ipText, ipLine);
+            SetLine(placeText, placeLine);
             UpdateLayout();
         }
 
-        private static string GetProvider(IpInfo info)
+        private string GetCountry(IpInfo info)
         {
-            var provider = info.Connection == null ? "" : info.Connection.Provider ?? "";
+            return options.UseCountryCode && !string.IsNullOrEmpty(info.CountryCode) ? info.CountryCode : info.Country;
+        }
+
+        private static string Shorten(string provider)
+        {
             return provider.Length > MaxProviderLength ? provider.Substring(0, MaxProviderLength - 1).TrimEnd() + "…" : provider;
         }
 
@@ -946,17 +735,10 @@ namespace IpWidget
             return string.Join(separator, parts.Where(part => part.Length > 0));
         }
 
-        private static void SetLine(TextBlock block, string text, ImageSource icon)
+        private static void SetLine(TextBlock block, string text)
         {
-            block.Visibility = text.Length > 0 || icon != null ? Visibility.Visible : Visibility.Collapsed;
-            block.Inlines.Clear();
-            if (icon != null)
-            {
-                var image = new Image { Source = icon, Height = FlagHeight, Margin = new Thickness(0, 0, 4, 0) };
-                RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
-                block.Inlines.Add(new InlineUIContainer(image) { BaselineAlignment = BaselineAlignment.Center });
-            }
-            block.Inlines.Add(new Run(text));
+            block.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            block.Text = text;
         }
     }
 }
