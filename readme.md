@@ -36,6 +36,10 @@ Close the widget and run `build.cmd`.
 
 The `desktop-version` folder contains the first version, with a window on the desktop.
 
+## License
+
+[MIT](LICENSE)
+
 ---
 
 ## Русский
@@ -73,3 +77,7 @@ The `desktop-version` folder contains the first version, with a window on the de
 Закрыть виджет и запустить `build.cmd`.
 
 В папке `desktop-version` лежит первая версия, с окном на рабочем столе.
+
+### Лицензия
+
+[MIT](LICENSE)
