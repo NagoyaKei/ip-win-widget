@@ -23,7 +23,7 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("IP Widget")]
-[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyVersion("2.1.0.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace IpWidget
