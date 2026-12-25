@@ -17,7 +17,7 @@ The interface is in English or Russian. On the first start the language comes fr
 
 ## How to use
 
-Download `IpWidget.exe` from [Releases](https://github.com/NagoyaKei/ip-win-widget/releases) and run it, no installation is needed. Right-click the widget to:
+Download `ip-win-widget.exe` from [Releases](https://github.com/NagoyaKei/ip-win-widget/releases) and run it, no installation is needed. Right-click the widget to:
 
 - refresh the data
 - copy the IP
@@ -59,7 +59,7 @@ The `desktop-version` folder contains the first version, with a window on the de
 
 ### Как пользоваться
 
-Скачать `IpWidget.exe` из [релизов](https://github.com/NagoyaKei/ip-win-widget/releases) и запустить, установка не нужна. Всё управление - по правому клику на виджете:
+Скачать `ip-win-widget.exe` из [релизов](https://github.com/NagoyaKei/ip-win-widget/releases) и запустить, установка не нужна. Всё управление - по правому клику на виджете:
 
 - обновить данные
 - скопировать IP
