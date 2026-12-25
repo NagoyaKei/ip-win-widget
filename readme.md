@@ -8,6 +8,7 @@ A small widget for the Windows 10 taskbar. It sits to the left of the tray and s
 
 - IP address
 - country: name or code, for example `PL`
+- country flag
 - city
 - provider
 
@@ -28,7 +29,7 @@ Download `ip-win-widget.exe` from [Releases](https://github.com/NagoyaKei/ip-win
 ## Good to know
 
 - The data is updated every 10 minutes and when the network changes, for example when a VPN is turned on.
-- An internet connection is required: the data comes from ipwho.is.
+- An internet connection is required: the data comes from ipwho.is, the flag pictures from flagcdn.com.
 
 ## Build
 
@@ -50,6 +51,7 @@ The `desktop-version` folder contains the first version, with a window on the de
 
 - IP-адрес
 - страну: название или код, например `PL`
+- флаг страны
 - город
 - провайдера
 
@@ -70,7 +72,7 @@ The `desktop-version` folder contains the first version, with a window on the de
 ### Полезно знать
 
 - Данные обновляются каждые 10 минут и при смене сети, например при включении VPN.
-- Для работы нужен интернет: данные берутся с ipwho.is.
+- Для работы нужен интернет: данные берутся с ipwho.is, картинки флагов - с flagcdn.com.
 
 ### Сборка
 

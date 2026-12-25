@@ -15,8 +15,10 @@ using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
@@ -62,6 +64,7 @@ namespace IpWidget
             CopyFailed = "Could not copy the IP: the clipboard is used by another program.",
             OptionsTitle = "IP Widget settings",
             ShowIp = "Show IP",
+            ShowFlag = "Show flag",
             ShowCountry = "Show country",
             UseCountryCode = "Country code instead of name",
             ShowCity = "Show city",
@@ -85,6 +88,7 @@ namespace IpWidget
             CopyFailed = "Не удалось скопировать IP: буфер обмена занят другой программой.",
             OptionsTitle = "Настройки IP Widget",
             ShowIp = "Показывать IP",
+            ShowFlag = "Показывать флаг",
             ShowCountry = "Показывать страну",
             UseCountryCode = "Код страны вместо названия",
             ShowCity = "Показывать город",
@@ -108,6 +112,7 @@ namespace IpWidget
         public string CopyFailed { get; private set; }
         public string OptionsTitle { get; private set; }
         public string ShowIp { get; private set; }
+        public string ShowFlag { get; private set; }
         public string ShowCountry { get; private set; }
         public string UseCountryCode { get; private set; }
         public string ShowCity { get; private set; }
@@ -220,6 +225,83 @@ namespace IpWidget
         }
     }
 
+    internal sealed class RemoteImage
+    {
+        private const int TimeoutMs = 10000;
+
+        private readonly string urlFormat;
+        private string loadedKey;
+        private ImageSource source;
+
+        public RemoteImage(string urlFormat)
+        {
+            this.urlFormat = urlFormat;
+        }
+
+        public bool IsLoaded(string key)
+        {
+            return key == loadedKey;
+        }
+
+        public ImageSource Get(string key)
+        {
+            return IsLoaded(key) ? source : null;
+        }
+
+        public async Task Load(string key)
+        {
+            source = null;
+            loadedKey = null;
+            var url = string.Format(urlFormat, Uri.EscapeDataString(key.ToLowerInvariant()));
+            source = await Task.Run(() => TryDownload(url));
+            if (source != null)
+            {
+                loadedKey = key;
+            }
+        }
+
+        // The widget is useful without the picture, and the next refresh tries to load it again.
+        private static ImageSource TryDownload(string url)
+        {
+            try
+            {
+                return Download(url);
+            }
+            catch (WebException)
+            {
+                return null;
+            }
+            catch (IOException)
+            {
+                return null;
+            }
+            catch (NotSupportedException)
+            {
+                return null;
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
+        }
+
+        private static ImageSource Download(string url)
+        {
+            var request = (HttpWebRequest)WebRequest.Create(url);
+            request.Timeout = TimeoutMs;
+            request.ReadWriteTimeout = TimeoutMs;
+            // A reused connection would be dead after a VPN switch.
+            request.KeepAlive = false;
+            using (var response = request.GetResponse())
+            using (var content = new MemoryStream())
+            {
+                response.GetResponseStream().CopyTo(content);
+                content.Position = 0;
+                return BitmapFrame.Create(content, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+            }
+        }
+    }
+
     internal static class Settings
     {
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -279,6 +361,7 @@ namespace IpWidget
         private const string Key = @"HKEY_CURRENT_USER\Software\IpWidget";
 
         public bool ShowIp { get; set; }
+        public bool ShowFlag { get; set; }
         public bool ShowCountry { get; set; }
         public bool UseCountryCode { get; set; }
         public bool ShowCity { get; set; }
@@ -290,6 +373,7 @@ namespace IpWidget
             return new WidgetOptions
             {
                 ShowIp = LoadValue("ShowIp"),
+                ShowFlag = LoadValue("ShowFlag"),
                 ShowCountry = LoadValue("ShowCountry"),
                 UseCountryCode = LoadValue("UseCountryCode", false),
                 ShowCity = LoadValue("ShowCity"),
@@ -301,6 +385,7 @@ namespace IpWidget
         public void Save()
         {
             SaveValue("ShowIp", ShowIp);
+            SaveValue("ShowFlag", ShowFlag);
             SaveValue("ShowCountry", ShowCountry);
             SaveValue("UseCountryCode", UseCountryCode);
             SaveValue("ShowCity", ShowCity);
@@ -353,6 +438,7 @@ namespace IpWidget
             Title = texts.OptionsTitle;
             panel.Children.Clear();
             AddOption(texts.ShowIp, options.ShowIp, value => options.ShowIp = value);
+            AddOption(texts.ShowFlag, options.ShowFlag, value => options.ShowFlag = value);
             AddOption(texts.ShowCountry, options.ShowCountry, value => options.ShowCountry = value);
             AddOption(texts.UseCountryCode, options.UseCountryCode, value => options.UseCountryCode = value);
             AddOption(texts.ShowCity, options.ShowCity, value => options.ShowCity = value);
@@ -667,6 +753,8 @@ namespace IpWidget
 
     internal sealed class TaskbarWidget
     {
+        // The height of capital letters in the line with the flag.
+        private const double FlagHeight = 8;
         private const int MaxProviderLength = 20;
         private const string ThemeKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
         private static readonly TimeSpan LayoutInterval = TimeSpan.FromMilliseconds(500);
@@ -679,6 +767,8 @@ namespace IpWidget
         private readonly DispatcherTimer layoutTimer = new DispatcherTimer { Interval = LayoutInterval };
         private readonly DispatcherTimer refreshTimer = new DispatcherTimer();
         private readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+        // The flag from ipwho.is is an SVG, which WPF cannot show.
+        private readonly RemoteImage flag = new RemoteImage("https://flagcdn.com/w40/{0}.png");
         private readonly TaskbarHost host;
         private volatile IpInfo currentInfo;
         private WidgetOptions options = WidgetOptions.Load();
@@ -720,9 +810,9 @@ namespace IpWidget
             var oldLanguage = options.Language;
             options = WidgetOptions.Load();
             Render();
-            if (options.Language != oldLanguage)
+            // The service translates the names of places, so they have to be loaded again.
+            if (options.Language != oldLanguage || (currentInfo != null && IsFlagMissing(currentInfo)))
             {
-                // The service translates the names of places, so they have to be loaded again.
                 ScheduleRefresh(TimeSpan.Zero);
             }
         }
@@ -737,6 +827,7 @@ namespace IpWidget
                 // Fully transparent pixels of a layered window do not receive mouse clicks.
                 Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)),
                 Padding = new Thickness(6, 0, 6, 0),
+                UseLayoutRounding = true,
                 Child = panel
             };
         }
@@ -784,7 +875,13 @@ namespace IpWidget
             try
             {
                 var texts = Texts.For(options.Language);
-                ShowInfo(await Task.Run(() => IpInfoClient.Load(texts)));
+                var info = await Task.Run(() => IpInfoClient.Load(texts));
+                ShowInfo(info);
+                if (IsFlagMissing(info))
+                {
+                    await flag.Load(info.CountryCode);
+                    ShowInfo(info);
+                }
                 return RefreshInterval;
             }
             catch (WebException e)
@@ -822,6 +919,11 @@ namespace IpWidget
             return RefreshInterval;
         }
 
+        private bool IsFlagMissing(IpInfo info)
+        {
+            return options.ShowFlag && !string.IsNullOrEmpty(info.CountryCode) && !flag.IsLoaded(info.CountryCode);
+        }
+
         private void ShowInfo(IpInfo info)
         {
             currentInfo = info;
@@ -840,13 +942,14 @@ namespace IpWidget
             var info = currentInfo;
             var ipLine = info == null ? status : JoinVisible(" ", options.ShowIp ? info.Ip : "", options.ShowProvider ? Shorten(info.Provider) : "");
             var placeLine = info == null ? "" : JoinVisible(", ", options.ShowCountry ? GetCountry(info) : "", options.ShowCity ? info.City : "");
-            if (ipLine.Length == 0 && placeLine.Length == 0)
+            var visibleFlag = info != null && options.ShowFlag ? flag.Get(info.CountryCode) : null;
+            if (ipLine.Length == 0 && placeLine.Length == 0 && visibleFlag == null)
             {
                 // An empty widget could not be clicked to open the menu and bring the lines back.
                 ipLine = "IP";
             }
-            SetLine(ipText, ipLine);
-            SetLine(placeText, placeLine);
+            SetLine(ipText, ipLine, null);
+            SetLine(placeText, placeLine, visibleFlag);
             UpdateLayout();
         }
 
@@ -865,10 +968,17 @@ namespace IpWidget
             return string.Join(separator, parts.Where(part => part.Length > 0));
         }
 
-        private static void SetLine(TextBlock block, string text)
+        private static void SetLine(TextBlock block, string text, ImageSource icon)
         {
-            block.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            block.Text = text;
+            block.Visibility = text.Length > 0 || icon != null ? Visibility.Visible : Visibility.Collapsed;
+            block.Inlines.Clear();
+            if (icon != null)
+            {
+                var image = new Image { Source = icon, Height = FlagHeight, Margin = new Thickness(0, 0, 4, 0) };
+                RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+                block.Inlines.Add(new InlineUIContainer(image));
+            }
+            block.Inlines.Add(new Run(text));
         }
     }
 }
