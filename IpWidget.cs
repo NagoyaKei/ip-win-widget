@@ -15,6 +15,7 @@ using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -439,8 +440,9 @@ namespace IpWidget
             panel.Children.Clear();
             AddOption(texts.ShowIp, options.ShowIp, value => options.ShowIp = value);
             AddOption(texts.ShowFlag, options.ShowFlag, value => options.ShowFlag = value);
-            AddOption(texts.ShowCountry, options.ShowCountry, value => options.ShowCountry = value);
-            AddOption(texts.UseCountryCode, options.UseCountryCode, value => options.UseCountryCode = value);
+            var showCountry = AddOption(texts.ShowCountry, options.ShowCountry, value => options.ShowCountry = value);
+            var useCountryCode = AddOption(texts.UseCountryCode, options.UseCountryCode, value => options.UseCountryCode = value);
+            useCountryCode.SetBinding(IsEnabledProperty, new Binding("IsChecked") { Source = showCountry });
             AddOption(texts.ShowCity, options.ShowCity, value => options.ShowCity = value);
             AddOption(texts.ShowProvider, options.ShowProvider, value => options.ShowProvider = value);
             AddLanguages(texts);
@@ -459,12 +461,13 @@ namespace IpWidget
             panel.Children.Add(languages);
         }
 
-        private void AddOption(string text, bool isChecked, Action<bool> setValue)
+        private CheckBox AddOption(string text, bool isChecked, Action<bool> setValue)
         {
             var checkBox = new CheckBox { Content = text, IsChecked = isChecked, Margin = new Thickness(0, 0, 0, 8) };
             checkBox.Checked += (sender, args) => Apply(() => setValue(true));
             checkBox.Unchecked += (sender, args) => Apply(() => setValue(false));
             panel.Children.Add(checkBox);
+            return checkBox;
         }
 
         private void Apply(Action change)
