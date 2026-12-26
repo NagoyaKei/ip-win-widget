@@ -4,6 +4,21 @@
 
 A small widget for the Windows 10 taskbar. It sits to the left of the tray and shows which IP address you have on the internet.
 
+## Screenshots
+
+| | |
+|---|---|
+| Everything on | <img src="screenshots/widget-full.png" width="420" alt="Widget with IP, provider, flag, country and city"> |
+| Light theme | <img src="screenshots/widget-light.png" width="420" alt="Widget on a light taskbar"> |
+| Country code | <img src="screenshots/widget-code.png" width="420" alt="Widget with a country code"> |
+| Without the flag | <img src="screenshots/widget-no-flag.png" width="420" alt="Widget without a flag"> |
+| IP only | <img src="screenshots/widget-ip-only.png" width="420" alt="Widget with an IP address only"> |
+| In Russian | <img src="screenshots/widget-russian.png" width="420" alt="Widget in Russian"> |
+
+<img src="screenshots/settings.png" alt="Settings window">
+
+The addresses and providers in the pictures are made up, the tray is drawn only as an example.
+
 ## What it shows
 
 - IP address
@@ -46,6 +61,12 @@ The `desktop-version` folder contains the first version, with a window on the de
 ## Русский
 
 Небольшой виджет для панели задач Windows 10. Стоит слева от трея и показывает, под каким IP вы в интернете.
+
+### Скриншоты
+
+<img src="screenshots/widget-russian.png" width="420" alt="Виджет на русском">
+
+Другие варианты и окно настроек - [выше](#screenshots).
 
 ### Что показывает
 
