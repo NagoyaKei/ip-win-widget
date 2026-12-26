@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -70,6 +71,8 @@ namespace IpWidget
             UseCountryCode = "Country code instead of name",
             ShowCity = "Show city",
             ShowProvider = "Show provider",
+            ShowSpeed = "Show download speed, Mbps",
+            SpeedTraffic = "Uses up to {0} MB of traffic at startup and each time the IP changes",
             Language = "Language"
         };
 
@@ -94,6 +97,8 @@ namespace IpWidget
             UseCountryCode = "Код страны вместо названия",
             ShowCity = "Показывать город",
             ShowProvider = "Показывать провайдера",
+            ShowSpeed = "Показывать скорость, Мбит/с",
+            SpeedTraffic = "Расходует до {0} МБ трафика при запуске и при каждой смене IP",
             Language = "Язык"
         };
 
@@ -118,6 +123,8 @@ namespace IpWidget
         public string UseCountryCode { get; private set; }
         public string ShowCity { get; private set; }
         public string ShowProvider { get; private set; }
+        public string ShowSpeed { get; private set; }
+        public string SpeedTraffic { get; private set; }
         public string Language { get; private set; }
 
         public static Texts For(string languageCode)
@@ -180,7 +187,7 @@ namespace IpWidget
             }
         }
 
-        private static IPEndPoint RejectIpv6(ServicePoint servicePoint, IPEndPoint remote, int retryCount)
+        public static IPEndPoint RejectIpv6(ServicePoint servicePoint, IPEndPoint remote, int retryCount)
         {
             if (remote.AddressFamily == AddressFamily.InterNetworkV6)
             {
@@ -303,6 +310,98 @@ namespace IpWidget
         }
     }
 
+    internal static class SpeedMeter
+    {
+        public const int MaxTrafficMb = ConnectionCount * DownloadMb;
+        private const string UrlFormat = "https://speed.cloudflare.com/__down?bytes={0}000000";
+        private const int DownloadMb = 10;
+        private const int ConnectionCount = 6;
+        private const int TimeoutMs = 10000;
+        private const int BufferSize = 65536;
+        // TCP needs time to reach the full speed of the channel, so the beginning is not counted.
+        private static readonly TimeSpan WarmUp = TimeSpan.FromSeconds(1);
+        private static readonly TimeSpan MaxDuration = TimeSpan.FromSeconds(1.5);
+        private static readonly TimeSpan MinDuration = TimeSpan.FromSeconds(0.5);
+
+        public static double MeasureMbps(string ip)
+        {
+            var requests = Enumerable.Range(0, ConnectionCount).Select(i => CreateRequest(ip)).ToList();
+            try
+            {
+                var responses = Task.WhenAll(requests.Select(request => RunBlocking(() => request.GetResponse()))).GetAwaiter().GetResult();
+                return MeasureMbps(responses);
+            }
+            finally
+            {
+                // Closing a response that is not read to the end could wait for the rest of it.
+                requests.ForEach(request => request.Abort());
+            }
+        }
+
+        private static HttpWebRequest CreateRequest(string ip)
+        {
+            var request = (HttpWebRequest)WebRequest.Create(string.Format(UrlFormat, DownloadMb));
+            request.Timeout = TimeoutMs;
+            request.ReadWriteTimeout = TimeoutMs;
+            request.KeepAlive = false;
+            request.ServicePoint.ConnectionLimit = ConnectionCount;
+            // Over IPv6 the download could bypass a VPN that carries only the shown IPv4 address.
+            request.ServicePoint.BindIPEndPointDelegate = ip.Contains(":") ? (BindIPEndPoint)null : IpInfoClient.RejectIpv6;
+            return request;
+        }
+
+        private static double MeasureMbps(WebResponse[] responses)
+        {
+            long total = 0;
+            var stopwatch = Stopwatch.StartNew();
+            var downloads = responses.Select(response => RunBlocking(() => Read(response, count => Interlocked.Add(ref total, count)))).ToArray();
+            var startTime = TimeSpan.Zero;
+            long startTotal = 0;
+            // The measurement ends with the first finished download, because the rest would not fill the channel.
+            if (Task.WaitAny(downloads, WarmUp) < 0)
+            {
+                startTime = stopwatch.Elapsed;
+                startTotal = Interlocked.Read(ref total);
+                Task.WaitAny(downloads, MaxDuration);
+            }
+            var endTime = stopwatch.Elapsed;
+            var endTotal = Interlocked.Read(ref total);
+            if (endTime - startTime < MinDuration)
+            {
+                // A fast channel ends the download right after the warm-up, and such a short period would give a random speed.
+                startTime = TimeSpan.Zero;
+                startTotal = 0;
+            }
+            var failed = downloads.FirstOrDefault(download => download.IsFaulted);
+            if (failed != null)
+            {
+                failed.GetAwaiter().GetResult();
+            }
+            if (endTotal == startTotal)
+            {
+                throw new IOException("No data was received");
+            }
+            return (endTotal - startTotal) * 8 / 1e6 / (endTime - startTime).TotalSeconds;
+        }
+
+        private static bool Read(WebResponse response, Action<int> onRead)
+        {
+            var stream = response.GetResponseStream();
+            var buffer = new byte[BufferSize];
+            int count;
+            while ((count = stream.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                onRead(count);
+            }
+            return true;
+        }
+
+        private static Task<T> RunBlocking<T>(Func<T> function)
+        {
+            return Task.Factory.StartNew(function, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+    }
+
     internal static class Settings
     {
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -367,6 +466,7 @@ namespace IpWidget
         public bool UseCountryCode { get; set; }
         public bool ShowCity { get; set; }
         public bool ShowProvider { get; set; }
+        public bool ShowSpeed { get; set; }
         public string Language { get; set; }
 
         public static WidgetOptions Load()
@@ -379,6 +479,7 @@ namespace IpWidget
                 UseCountryCode = LoadValue("UseCountryCode", false),
                 ShowCity = LoadValue("ShowCity"),
                 ShowProvider = LoadValue("ShowProvider"),
+                ShowSpeed = LoadValue("ShowSpeed", false),
                 Language = Registry.GetValue(Key, "Language", null) as string ?? CultureInfo.CurrentUICulture.TwoLetterISOLanguageName
             };
         }
@@ -391,6 +492,7 @@ namespace IpWidget
             SaveValue("UseCountryCode", UseCountryCode);
             SaveValue("ShowCity", ShowCity);
             SaveValue("ShowProvider", ShowProvider);
+            SaveValue("ShowSpeed", ShowSpeed);
             Registry.SetValue(Key, "Language", Language);
         }
 
@@ -445,7 +547,21 @@ namespace IpWidget
             useCountryCode.SetBinding(IsEnabledProperty, new Binding("IsChecked") { Source = showCountry });
             AddOption(texts.ShowCity, options.ShowCity, value => options.ShowCity = value);
             AddOption(texts.ShowProvider, options.ShowProvider, value => options.ShowProvider = value);
+            AddOption(texts.ShowSpeed, options.ShowSpeed, value => options.ShowSpeed = value);
+            AddNote(string.Format(texts.SpeedTraffic, SpeedMeter.MaxTrafficMb));
             AddLanguages(texts);
+        }
+
+        private void AddNote(string text)
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = text,
+                FontSize = 11,
+                Foreground = SystemColors.GrayTextBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(20, -5, 0, 8)
+            });
         }
 
         private void AddLanguages(Texts current)
@@ -758,6 +874,7 @@ namespace IpWidget
     {
         // The height of capital letters in the line with the flag.
         private const double FlagHeight = 8;
+        private const string FailedSpeed = "-";
         private const int MaxProviderLength = 20;
         private const string ThemeKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
         private static readonly TimeSpan LayoutInterval = TimeSpan.FromMilliseconds(500);
@@ -776,6 +893,8 @@ namespace IpWidget
         private volatile IpInfo currentInfo;
         private WidgetOptions options = WidgetOptions.Load();
         private string status;
+        private string measuredIp;
+        private string speed;
         private bool isLoading;
         private bool isReloadRequested;
 
@@ -783,7 +902,7 @@ namespace IpWidget
         {
             var menu = new WidgetMenu(
                 () => currentInfo,
-                () => dispatcher.BeginInvoke(new Action(Refresh)),
+                () => dispatcher.BeginInvoke(new Action(RefreshByUser)),
                 () => dispatcher.BeginInvoke(new Action(ApplyOptions)),
                 () => dispatcher.BeginInvoke(new Action(Exit)));
             host = new TaskbarHost(CreateContent(), menu.Open);
@@ -814,7 +933,7 @@ namespace IpWidget
             options = WidgetOptions.Load();
             Render();
             // The service translates the names of places, so they have to be loaded again.
-            if (options.Language != oldLanguage || (currentInfo != null && IsFlagMissing(currentInfo)))
+            if (options.Language != oldLanguage || (currentInfo != null && (IsFlagMissing(currentInfo) || IsSpeedMissing(currentInfo))))
             {
                 ScheduleRefresh(TimeSpan.Zero);
             }
@@ -859,6 +978,15 @@ namespace IpWidget
             refreshTimer.Start();
         }
 
+        private void RefreshByUser()
+        {
+            if (speed == FailedSpeed)
+            {
+                measuredIp = null;
+            }
+            Refresh();
+        }
+
         private async void Refresh()
         {
             if (isLoading)
@@ -879,10 +1007,19 @@ namespace IpWidget
             {
                 var texts = Texts.For(options.Language);
                 var info = await Task.Run(() => IpInfoClient.Load(texts));
+                if (info.Ip != measuredIp)
+                {
+                    speed = "...";
+                }
                 ShowInfo(info);
                 if (IsFlagMissing(info))
                 {
                     await flag.Load(info.CountryCode);
+                    ShowInfo(info);
+                }
+                if (IsSpeedMissing(info))
+                {
+                    await MeasureSpeed(info.Ip);
                     ShowInfo(info);
                 }
                 return RefreshInterval;
@@ -927,6 +1064,30 @@ namespace IpWidget
             return options.ShowFlag && !string.IsNullOrEmpty(info.CountryCode) && !flag.IsLoaded(info.CountryCode);
         }
 
+        private bool IsSpeedMissing(IpInfo info)
+        {
+            return options.ShowSpeed && info.Ip != measuredIp;
+        }
+
+        private async Task MeasureSpeed(string ip)
+        {
+            // A failed measurement is not repeated for the same IP either, because every attempt uses a lot of traffic.
+            measuredIp = ip;
+            try
+            {
+                var mbps = await Task.Run(() => SpeedMeter.MeasureMbps(ip));
+                speed = mbps.ToString(mbps < 10 ? "0.0" : "0");
+            }
+            catch (WebException)
+            {
+                speed = FailedSpeed;
+            }
+            catch (IOException)
+            {
+                speed = FailedSpeed;
+            }
+        }
+
         private void ShowInfo(IpInfo info)
         {
             currentInfo = info;
@@ -943,7 +1104,7 @@ namespace IpWidget
         private void Render()
         {
             var info = currentInfo;
-            var ipLine = info == null ? status : JoinVisible(" ", options.ShowIp ? info.Ip : "", options.ShowProvider ? Shorten(info.Provider) : "");
+            var ipLine = info == null ? status : FormatIpLine(info);
             var placeLine = info == null ? "" : JoinVisible(", ", options.ShowCountry ? GetCountry(info) : "", options.ShowCity ? info.City : "");
             var visibleFlag = info != null && options.ShowFlag ? flag.Get(info.CountryCode) : null;
             if (ipLine.Length == 0 && placeLine.Length == 0 && visibleFlag == null)
@@ -954,6 +1115,12 @@ namespace IpWidget
             SetLine(ipText, ipLine, null);
             SetLine(placeText, placeLine, visibleFlag);
             UpdateLayout();
+        }
+
+        private string FormatIpLine(IpInfo info)
+        {
+            var provider = options.ShowProvider ? Shorten(info.Provider) : "";
+            return JoinVisible(" ", options.ShowIp ? info.Ip : "", options.ShowSpeed ? "↓" + speed : "", provider);
         }
 
         private string GetCountry(IpInfo info)

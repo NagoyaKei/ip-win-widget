@@ -26,6 +26,7 @@ The addresses and providers in the pictures are made up, the tray is drawn only 
 - country flag
 - city
 - provider
+- approximate download speed in Mbps, off by default
 
 Each item can be shown or hidden in the settings.
 
@@ -45,6 +46,7 @@ Download `ip-win-widget.exe` from [Releases](https://github.com/NagoyaKei/ip-win
 
 - The data is updated every 10 minutes and when the network changes, for example when a VPN is turned on.
 - An internet connection is required: the data comes from ipwho.is, the flag pictures from flagcdn.com.
+- The speed is measured at startup and when the IP changes, using Cloudflare servers. Each measurement uses up to 60 MB of traffic. While the speed is hidden, nothing is measured.
 
 ## Build
 
@@ -75,6 +77,7 @@ The `desktop-version` folder contains the first version, with a window on the de
 - флаг страны
 - город
 - провайдера
+- примерную скорость загрузки в Мбит/с, по умолчанию выключена
 
 Каждый пункт можно включить или скрыть в настройках.
 
@@ -94,6 +97,7 @@ The `desktop-version` folder contains the first version, with a window on the de
 
 - Данные обновляются каждые 10 минут и при смене сети, например при включении VPN.
 - Для работы нужен интернет: данные берутся с ipwho.is, картинки флагов - с flagcdn.com.
+- Скорость измеряется при запуске и при смене IP через серверы Cloudflare. Один замер тратит до 60 МБ трафика. Пока скорость скрыта, замеров нет.
 
 ### Сборка
 
