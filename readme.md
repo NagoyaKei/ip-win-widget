@@ -8,7 +8,7 @@ A small widget for the Windows 10 taskbar. It sits to the left of the tray and s
 
 | | |
 |---|---|
-| Everything on | <img src="screenshots/widget-full.png" width="420" alt="Widget with IP, provider, flag, country and city"> |
+| Everything on | <img src="screenshots/widget-full.png" width="420" alt="Widget with IP, download speed, provider, flag, country and city"> |
 | Light theme | <img src="screenshots/widget-light.png" width="420" alt="Widget on a light taskbar"> |
 | Country code | <img src="screenshots/widget-code.png" width="420" alt="Widget with a country code"> |
 | Without the flag | <img src="screenshots/widget-no-flag.png" width="420" alt="Widget without a flag"> |
@@ -22,11 +22,12 @@ The addresses and providers in the pictures are made up, the tray is drawn only 
 ## What it shows
 
 - IP address
+- IPv6 address: in a tooltip when the mouse is over the IP address
 - country: name or code, for example `PL`
 - country flag
 - city
 - provider
-- approximate download speed in Mbps, off by default
+- approximate download speed in Mbps, off by default. The IPv6 speed is separate and shown in the tooltip
 
 Each item can be shown or hidden in the settings.
 
@@ -37,7 +38,7 @@ The interface is in English or Russian. On the first start the language comes fr
 Download `ip-win-widget.exe` from [Releases](https://github.com/NagoyaKei/ip-win-widget/releases) and run it, no installation is needed. Right-click the widget to:
 
 - refresh the data
-- copy the IP
+- copy the IP or IPv6 address
 - start it with Windows
 - open the settings
 - exit
@@ -73,11 +74,12 @@ The `desktop-version` folder contains the first version, with a window on the de
 ### Что показывает
 
 - IP-адрес
+- адрес IPv6: в подсказке при наведении мыши на IP-адрес
 - страну: название или код, например `PL`
 - флаг страны
 - город
 - провайдера
-- примерную скорость загрузки в Мбит/с, по умолчанию выключена
+- примерную скорость загрузки в Мбит/с, по умолчанию выключена. Скорость IPv6 измеряется отдельно и видна в подсказке
 
 Каждый пункт можно включить или скрыть в настройках.
 
@@ -88,7 +90,7 @@ The `desktop-version` folder contains the first version, with a window on the de
 Скачать `ip-win-widget.exe` из [релизов](https://github.com/NagoyaKei/ip-win-widget/releases) и запустить, установка не нужна. Всё управление - по правому клику на виджете:
 
 - обновить данные
-- скопировать IP
+- скопировать IP или адрес IPv6
 - запускать вместе с Windows
 - открыть настройки
 - выйти

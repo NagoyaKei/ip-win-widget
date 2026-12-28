@@ -60,6 +60,8 @@ namespace IpWidget
             ServiceError = "Service error",
             Refresh = "Refresh",
             CopyIp = "Copy IP",
+            CopyIpv6 = "Copy IPv6",
+            NoIpv6 = "No IPv6 connection",
             Autostart = "Start with Windows",
             Options = "Settings...",
             Exit = "Exit",
@@ -72,7 +74,8 @@ namespace IpWidget
             ShowCity = "Show city",
             ShowProvider = "Show provider",
             ShowSpeed = "Show download speed, Mbps",
-            SpeedTraffic = "Uses up to {0} MB of traffic at startup and each time the IP changes",
+            ShowIpv6Speed = "Show IPv6 speed in the tooltip",
+            SpeedTraffic = "Each speed uses up to {0} MB of traffic at startup and each time its IP changes",
             Language = "Language"
         };
 
@@ -86,6 +89,8 @@ namespace IpWidget
             ServiceError = "Ошибка сервиса",
             Refresh = "Обновить",
             CopyIp = "Копировать IP",
+            CopyIpv6 = "Копировать IPv6",
+            NoIpv6 = "Нет подключения по IPv6",
             Autostart = "Запускать вместе с Windows",
             Options = "Настройки...",
             Exit = "Выход",
@@ -98,7 +103,8 @@ namespace IpWidget
             ShowCity = "Показывать город",
             ShowProvider = "Показывать провайдера",
             ShowSpeed = "Показывать скорость, Мбит/с",
-            SpeedTraffic = "Расходует до {0} МБ трафика при запуске и при каждой смене IP",
+            ShowIpv6Speed = "Скорость IPv6 в подсказке",
+            SpeedTraffic = "Каждая скорость расходует до {0} МБ трафика при запуске и при каждой смене своего IP",
             Language = "Язык"
         };
 
@@ -118,12 +124,15 @@ namespace IpWidget
         public string CopyFailed { get; private set; }
         public string OptionsTitle { get; private set; }
         public string ShowIp { get; private set; }
+        public string NoIpv6 { get; private set; }
+        public string CopyIpv6 { get; private set; }
         public string ShowFlag { get; private set; }
         public string ShowCountry { get; private set; }
         public string UseCountryCode { get; private set; }
         public string ShowCity { get; private set; }
         public string ShowProvider { get; private set; }
         public string ShowSpeed { get; private set; }
+        public string ShowIpv6Speed { get; private set; }
         public string SpeedTraffic { get; private set; }
         public string Language { get; private set; }
 
@@ -136,6 +145,8 @@ namespace IpWidget
     internal sealed class IpInfo
     {
         public string Ip { get; set; }
+        // Null until it is loaded, empty when there is no IPv6 connection.
+        public string Ipv6 { get; set; }
         public string Country { get; set; }
         public string CountryCode { get; set; }
         public string City { get; set; }
@@ -156,7 +167,7 @@ namespace IpWidget
             {
                 try
                 {
-                    return Request(texts, true);
+                    return Request(texts, RejectIpv6);
                 }
                 catch (WebException e)
                 {
@@ -168,17 +179,46 @@ namespace IpWidget
                 // A short IPv4 failure must not replace the address with an IPv6 one.
                 Thread.Sleep(Ipv4RetryDelay);
             }
-            return Request(texts, false);
+            return Request(texts, null);
         }
 
-        private static IpInfo Request(Texts texts, bool ipv4Only)
+        // Many networks have no IPv6, and its failure must not hide the main address that is already shown.
+        public static string LoadIpv6(Texts texts)
+        {
+            try
+            {
+                return Request(texts, RejectIpv4).Ip;
+            }
+            catch (WebException)
+            {
+                return "";
+            }
+            catch (IOException)
+            {
+                return "";
+            }
+            catch (InvalidDataException)
+            {
+                return "";
+            }
+            catch (ArgumentException)
+            {
+                return "";
+            }
+            catch (InvalidOperationException)
+            {
+                return "";
+            }
+        }
+
+        private static IpInfo Request(Texts texts, BindIPEndPoint addressFilter)
         {
             var request = (HttpWebRequest)WebRequest.Create(string.Format(UrlFormat, texts.LanguageCode));
             request.Timeout = TimeoutMs;
             request.ReadWriteTimeout = TimeoutMs;
             // A reused connection would keep reporting the old address after a VPN switch.
             request.KeepAlive = false;
-            request.ServicePoint.BindIPEndPointDelegate = ipv4Only ? RejectIpv6 : (BindIPEndPoint)null;
+            request.ServicePoint.BindIPEndPointDelegate = addressFilter;
 
             using (var response = request.GetResponse())
             using (var reader = new StreamReader(response.GetResponseStream()))
@@ -189,10 +229,25 @@ namespace IpWidget
 
         public static IPEndPoint RejectIpv6(ServicePoint servicePoint, IPEndPoint remote, int retryCount)
         {
-            if (remote.AddressFamily == AddressFamily.InterNetworkV6)
+            return Reject(AddressFamily.InterNetworkV6, remote);
+        }
+
+        public static IPEndPoint RejectIpv4(ServicePoint servicePoint, IPEndPoint remote, int retryCount)
+        {
+            return Reject(AddressFamily.InterNetwork, remote);
+        }
+
+        public static bool IsIpv6(string ip)
+        {
+            return ip.Contains(":");
+        }
+
+        private static IPEndPoint Reject(AddressFamily family, IPEndPoint remote)
+        {
+            if (remote.AddressFamily == family)
             {
                 // Throwing makes ServicePoint move on to the next resolved address.
-                throw new InvalidOperationException("IPv4 is preferred");
+                throw new InvalidOperationException("The address family is not suitable: " + family);
             }
             return null;
         }
@@ -345,8 +400,8 @@ namespace IpWidget
             request.ReadWriteTimeout = TimeoutMs;
             request.KeepAlive = false;
             request.ServicePoint.ConnectionLimit = ConnectionCount;
-            // Over IPv6 the download could bypass a VPN that carries only the shown IPv4 address.
-            request.ServicePoint.BindIPEndPointDelegate = ip.Contains(":") ? (BindIPEndPoint)null : IpInfoClient.RejectIpv6;
+            // Another protocol could bypass a VPN and measure a different channel.
+            request.ServicePoint.BindIPEndPointDelegate = IpInfoClient.IsIpv6(ip) ? (BindIPEndPoint)IpInfoClient.RejectIpv4 : IpInfoClient.RejectIpv6;
             return request;
         }
 
@@ -399,6 +454,55 @@ namespace IpWidget
         private static Task<T> RunBlocking<T>(Func<T> function)
         {
             return Task.Factory.StartNew(function, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+    }
+
+    internal sealed class SpeedReading
+    {
+        private const string Failed = "-";
+
+        private string measuredIp;
+
+        public string Text { get; private set; }
+
+        public bool IsMissing(string ip)
+        {
+            return ip != measuredIp;
+        }
+
+        public void Prepare(string ip)
+        {
+            if (IsMissing(ip))
+            {
+                Text = "...";
+            }
+        }
+
+        public void AllowRetry()
+        {
+            if (Text == Failed)
+            {
+                measuredIp = null;
+            }
+        }
+
+        public async Task Measure(string ip)
+        {
+            // A failed measurement is not repeated for the same IP either, because every attempt uses a lot of traffic.
+            measuredIp = ip;
+            try
+            {
+                var mbps = await Task.Run(() => SpeedMeter.MeasureMbps(ip));
+                Text = mbps.ToString(mbps < 10 ? "0.0" : "0");
+            }
+            catch (WebException)
+            {
+                Text = Failed;
+            }
+            catch (IOException)
+            {
+                Text = Failed;
+            }
         }
     }
 
@@ -467,6 +571,7 @@ namespace IpWidget
         public bool ShowCity { get; set; }
         public bool ShowProvider { get; set; }
         public bool ShowSpeed { get; set; }
+        public bool ShowIpv6Speed { get; set; }
         public string Language { get; set; }
 
         public static WidgetOptions Load()
@@ -480,6 +585,7 @@ namespace IpWidget
                 ShowCity = LoadValue("ShowCity"),
                 ShowProvider = LoadValue("ShowProvider"),
                 ShowSpeed = LoadValue("ShowSpeed", false),
+                ShowIpv6Speed = LoadValue("ShowIpv6Speed", false),
                 Language = Registry.GetValue(Key, "Language", null) as string ?? CultureInfo.CurrentUICulture.TwoLetterISOLanguageName
             };
         }
@@ -493,6 +599,7 @@ namespace IpWidget
             SaveValue("ShowCity", ShowCity);
             SaveValue("ShowProvider", ShowProvider);
             SaveValue("ShowSpeed", ShowSpeed);
+            SaveValue("ShowIpv6Speed", ShowIpv6Speed);
             Registry.SetValue(Key, "Language", Language);
         }
 
@@ -548,6 +655,7 @@ namespace IpWidget
             AddOption(texts.ShowCity, options.ShowCity, value => options.ShowCity = value);
             AddOption(texts.ShowProvider, options.ShowProvider, value => options.ShowProvider = value);
             AddOption(texts.ShowSpeed, options.ShowSpeed, value => options.ShowSpeed = value);
+            AddOption(texts.ShowIpv6Speed, options.ShowIpv6Speed, value => options.ShowIpv6Speed = value);
             AddNote(string.Format(texts.SpeedTraffic, SpeedMeter.MaxTrafficMb));
             AddLanguages(texts);
         }
@@ -804,19 +912,23 @@ namespace IpWidget
         {
             texts = Texts.For(WidgetOptions.Load().Language);
             var copyItem = CreateMenuItem(texts.CopyIp, CopyIp);
+            var copyIpv6Item = CreateMenuItem(texts.CopyIpv6, CopyIpv6);
             var autostartItem = new MenuItem { Header = texts.Autostart, IsCheckable = true };
             autostartItem.Click += (sender, args) => Settings.SetAutostart(autostartItem.IsChecked);
 
             var contextMenu = new ContextMenu { Placement = PlacementMode.MousePoint };
             contextMenu.Items.Add(CreateMenuItem(texts.Refresh, refresh));
             contextMenu.Items.Add(copyItem);
+            contextMenu.Items.Add(copyIpv6Item);
             contextMenu.Items.Add(autostartItem);
             contextMenu.Items.Add(CreateMenuItem(texts.Options, OpenOptions));
             contextMenu.Items.Add(new Separator());
             contextMenu.Items.Add(CreateMenuItem(texts.Exit, exit));
             contextMenu.Opened += (sender, args) =>
             {
-                copyItem.IsEnabled = getInfo() != null;
+                var info = getInfo();
+                copyItem.IsEnabled = info != null;
+                copyIpv6Item.IsEnabled = info != null && !string.IsNullOrEmpty(info.Ipv6);
                 autostartItem.IsChecked = Settings.IsAutostartEnabled();
                 // Without the foreground and the focus the menu would not close on a click outside of it or on Esc.
                 var source = (HwndSource)PresentationSource.FromVisual(contextMenu);
@@ -831,13 +943,26 @@ namespace IpWidget
         private void CopyIp()
         {
             var info = getInfo();
-            if (info == null)
+            if (info != null)
             {
-                return;
+                Copy(info.Ip);
             }
+        }
+
+        private void CopyIpv6()
+        {
+            var info = getInfo();
+            if (info != null && !string.IsNullOrEmpty(info.Ipv6))
+            {
+                Copy(info.Ipv6);
+            }
+        }
+
+        private void Copy(string text)
+        {
             try
             {
-                Clipboard.SetDataObject(info.Ip, true);
+                Clipboard.SetDataObject(text, true);
             }
             catch (ExternalException)
             {
@@ -874,7 +999,6 @@ namespace IpWidget
     {
         // The height of capital letters in the line with the flag.
         private const double FlagHeight = 8;
-        private const string FailedSpeed = "-";
         private const int MaxProviderLength = 20;
         private const string ThemeKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
         private static readonly TimeSpan LayoutInterval = TimeSpan.FromMilliseconds(500);
@@ -889,12 +1013,12 @@ namespace IpWidget
         private readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
         // The flag from ipwho.is is an SVG, which WPF cannot show.
         private readonly RemoteImage flag = new RemoteImage("https://flagcdn.com/w40/{0}.png");
+        private readonly SpeedReading speed = new SpeedReading();
+        private readonly SpeedReading ipv6Speed = new SpeedReading();
         private readonly TaskbarHost host;
         private volatile IpInfo currentInfo;
         private WidgetOptions options = WidgetOptions.Load();
         private string status;
-        private string measuredIp;
-        private string speed;
         private bool isLoading;
         private bool isReloadRequested;
 
@@ -933,7 +1057,7 @@ namespace IpWidget
             options = WidgetOptions.Load();
             Render();
             // The service translates the names of places, so they have to be loaded again.
-            if (options.Language != oldLanguage || (currentInfo != null && (IsFlagMissing(currentInfo) || IsSpeedMissing(currentInfo))))
+            if (options.Language != oldLanguage || (currentInfo != null && IsDataMissing(currentInfo)))
             {
                 ScheduleRefresh(TimeSpan.Zero);
             }
@@ -980,10 +1104,8 @@ namespace IpWidget
 
         private void RefreshByUser()
         {
-            if (speed == FailedSpeed)
-            {
-                measuredIp = null;
-            }
+            speed.AllowRetry();
+            ipv6Speed.AllowRetry();
             Refresh();
         }
 
@@ -1007,19 +1129,28 @@ namespace IpWidget
             {
                 var texts = Texts.For(options.Language);
                 var info = await Task.Run(() => IpInfoClient.Load(texts));
-                if (info.Ip != measuredIp)
+                if (currentInfo != null && currentInfo.Ip == info.Ip)
                 {
-                    speed = "...";
+                    info.Ipv6 = currentInfo.Ipv6;
                 }
+                speed.Prepare(info.Ip);
                 ShowInfo(info);
                 if (IsFlagMissing(info))
                 {
                     await flag.Load(info.CountryCode);
                     ShowInfo(info);
                 }
+                info.Ipv6 = IpInfoClient.IsIpv6(info.Ip) ? info.Ip : await Task.Run(() => IpInfoClient.LoadIpv6(texts));
+                ipv6Speed.Prepare(info.Ipv6);
+                ShowInfo(info);
                 if (IsSpeedMissing(info))
                 {
-                    await MeasureSpeed(info.Ip);
+                    await speed.Measure(info.Ip);
+                    ShowInfo(info);
+                }
+                if (IsIpv6SpeedMissing(info))
+                {
+                    await ipv6Speed.Measure(info.Ipv6);
                     ShowInfo(info);
                 }
                 return RefreshInterval;
@@ -1064,28 +1195,20 @@ namespace IpWidget
             return options.ShowFlag && !string.IsNullOrEmpty(info.CountryCode) && !flag.IsLoaded(info.CountryCode);
         }
 
-        private bool IsSpeedMissing(IpInfo info)
+        private bool IsDataMissing(IpInfo info)
         {
-            return options.ShowSpeed && info.Ip != measuredIp;
+            return IsFlagMissing(info) || IsSpeedMissing(info) || IsIpv6SpeedMissing(info);
         }
 
-        private async Task MeasureSpeed(string ip)
+        private bool IsSpeedMissing(IpInfo info)
         {
-            // A failed measurement is not repeated for the same IP either, because every attempt uses a lot of traffic.
-            measuredIp = ip;
-            try
-            {
-                var mbps = await Task.Run(() => SpeedMeter.MeasureMbps(ip));
-                speed = mbps.ToString(mbps < 10 ? "0.0" : "0");
-            }
-            catch (WebException)
-            {
-                speed = FailedSpeed;
-            }
-            catch (IOException)
-            {
-                speed = FailedSpeed;
-            }
+            return options.ShowSpeed && speed.IsMissing(info.Ip);
+        }
+
+        private bool IsIpv6SpeedMissing(IpInfo info)
+        {
+            // Without IPv4 the main address is already an IPv6 one, and its speed is measured separately.
+            return options.ShowIpv6Speed && !string.IsNullOrEmpty(info.Ipv6) && info.Ipv6 != info.Ip && ipv6Speed.IsMissing(info.Ipv6);
         }
 
         private void ShowInfo(IpInfo info)
@@ -1113,6 +1236,7 @@ namespace IpWidget
                 ipLine = "IP";
             }
             SetLine(ipText, ipLine, null);
+            ipText.ToolTip = FormatIpv6(info);
             SetLine(placeText, placeLine, visibleFlag);
             UpdateLayout();
         }
@@ -1120,7 +1244,20 @@ namespace IpWidget
         private string FormatIpLine(IpInfo info)
         {
             var provider = options.ShowProvider ? Shorten(info.Provider) : "";
-            return JoinVisible(" ", options.ShowIp ? info.Ip : "", options.ShowSpeed ? "↓" + speed : "", provider);
+            return JoinVisible(" ", options.ShowIp ? info.Ip : "", options.ShowSpeed ? "↓" + speed.Text : "", provider);
+        }
+
+        private string FormatIpv6(IpInfo info)
+        {
+            if (info == null || info.Ipv6 == null || info.Ipv6 == info.Ip)
+            {
+                return null;
+            }
+            if (info.Ipv6.Length == 0)
+            {
+                return Texts.For(options.Language).NoIpv6;
+            }
+            return JoinVisible(" ", "IPv6:", info.Ipv6, options.ShowIpv6Speed ? "↓" + ipv6Speed.Text : "");
         }
 
         private string GetCountry(IpInfo info)
